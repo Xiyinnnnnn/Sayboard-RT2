@@ -1,4 +1,4 @@
-# Sambar-RT2
+# Sayboard-RT2
 
 Sayboard 语音键盘的 sherpa-onnx 版：底层运行时从 Vosk 换成 **sherpa-onnx**，并支持把流式模型（默认 X-ASR 480ms int8，中英标点）随 APK 预置，装完即离线可用。
 
