@@ -46,6 +46,9 @@ class SherpaLocal(private val localModel: VoskLocalModel) : RecognizerSource {
     @Volatile
     private var builtSignature: String = ""
 
+    /** 加载中的回调（仅主线程读写）；非空 = 已有一次加载在跑 */
+    private var pendingOnLoaded: Observer<RecognizerSource?>? = null
+
     override val recognizer: Recognizer
         get() = myRecognizer!!
 
@@ -68,6 +71,11 @@ class SherpaLocal(private val localModel: VoskLocalModel) : RecognizerSource {
         get() = localModel.locale
 
     override fun initialize(executor: Executor, onLoaded: Observer<RecognizerSource?>) {
+        // 冷启动时 onCreate 和 onBindInput 会连着调两次：只加载一次，只回调最后一个
+        if (pendingOnLoaded != null) {
+            pendingOnLoaded = onLoaded
+            return
+        }
         // 已加载（热路径）：判完就出锁，绝不在持锁期间回调 onLoaded。
         // 之前是在 synchronized(lock) 里调 onLoaded → ModelManager.start() →
         // MySpeechService.stop() 会 join() 识别线程，而识别线程此刻正卡在
@@ -115,6 +123,7 @@ class SherpaLocal(private val localModel: VoskLocalModel) : RecognizerSource {
             }
         }
 
+        pendingOnLoaded = onLoaded
         stateMLD.postValue(RecognizerState.LOADING)
         val mainHandler = Handler(Looper.getMainLooper())
         executor.execute {
@@ -138,14 +147,20 @@ class SherpaLocal(private val localModel: VoskLocalModel) : RecognizerSource {
                 Log.i(TAG, "loaded recognizer from disk in ${System.currentTimeMillis() - tLoad}ms (${modelDir.name})")
                 lastErrorMessage = 0
                 stateMLD.postValue(RecognizerState.READY)
-                mainHandler.post { onLoaded.onChanged(this) }
+                mainHandler.post { deliverLoaded(this) }
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to initialize sherpa-onnx model at ${localModel.path}", t)
                 lastErrorMessage = R.string.mic_error_no_recognizers
                 stateMLD.postValue(RecognizerState.ERROR)
-                mainHandler.post { onLoaded.onChanged(null) }
+                mainHandler.post { deliverLoaded(null) }
             }
         }
+    }
+
+    private fun deliverLoaded(result: RecognizerSource?) {
+        val callback = pendingOnLoaded
+        pendingOnLoaded = null
+        callback?.onChanged(result)
     }
 
     override fun close(freeRAM: Boolean) {

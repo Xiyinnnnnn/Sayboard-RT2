@@ -165,9 +165,7 @@ class ModelManager(
             )
             return
         }
-        if (isRunning || speechService != null) {
-            speechService!!.stop()
-        }
+        releaseSpeechService()
         isRunning = true
         listener.onStateChanged(State.STATE_LISTENING)
         try {
@@ -257,15 +255,18 @@ class ModelManager(
         get() = pausedState && speechService != null
 
     fun stop(forceFreeRam: Boolean = false) {
-        speechService?.let {
-            executor.execute {
-                it.stop()
-                it.shutdown()
-            }
-        }
-        speechService = null
+        // 不能丢给 executor：它可能正忙着加载模型，旧录音线程会继续跑、继续上屏
+        releaseSpeechService()
         isRunning = false
         stopRecognizerSource(forceFreeRam || !prefs.logicKeepModelInRam.get())
+    }
+
+    private fun releaseSpeechService() {
+        speechService?.let {
+            it.stop()
+            it.shutdown()
+        }
+        speechService = null
     }
 
     private fun stopRecognizerSource(freeRam: Boolean) {
